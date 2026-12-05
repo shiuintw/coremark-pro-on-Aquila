@@ -1,19 +1,79 @@
 # CoreMark-PRO on Aquila
 
->This is the CoreMark-PRO benchmark ported for bare-metal execution on the Aquila RISC-V SoC by Cheng-Yu Hsu. \
->Each workload is compiled as a separate ELF binary. \
->You can use make to build single workload at build/{workload_name}/{workload_name}.elf. with .map and .objdump. \
->To build workloads, use `make` to build all workloads or specify the Makefile of certain workload. \
->Since the programs are large, you have to run it on the board. \
->You need to "program" the .bit file everytime you finish runing a workload or there will be some errors occur.
+CoreMark-PRO ported for bare-metal execution on the [Aquila](https://github.com/eisl-nctu) RISC-V SoC
+(RV32IMA, no FPU) by Cheng-Yu Hsu. Each workload is a separate ELF; all nine build.
+
+## Build
+
+```sh
+export RISCV=/path/to/riscv-toolchain     # the Makefile runs $(RISCV)/bin/riscv32-unknown-elf-*
+make                    # all nine workloads
+make zip-test           # one workload
+make clean              # remove build/
+```
+
+Every workload produces exactly three files:
+
+```
+build/<workload>/<workload>.elf   build/<workload>/<workload>.map   build/<workload>/<workload>.objdump
+```
+
+Objects and `libelibc.a` are compiled into `build/obj/<workload>/` and deleted once the ELF is
+linked, so nothing is written into the source tree and every build starts from scratch.
+
+| workload | what it runs | precision | notes |
+|---|---|---|---|
+| `core` | a memory-intensive CoreMark | integer | |
+| `cjpeg-rose7-preset` | JPEG compression | integer | input image compiled in (`USE_PRESET`) |
+| `linear_alg-mid-100x100-sp` | LINPACK, 100×100 | single | |
+| `loops-all-mid-10k-sp` | Livermore loops, 10K | single | |
+| `nnet_test` | neural net | double | |
+| `parser-125k` | XML parsing, 125 KB | integer | |
+| `radix2-big-64k` | radix-2 FFT, 64K points | double | only the 64K data set compiled in (upstream's preset build) |
+| `sha-test` | SHA-256 | integer | |
+| `zip-test` | zlib compression | integer | |
+
+All nine are compiled with the same flags and linked with the same flags and the same linker
+script, `link.ld` (run rule 3, below): 1 MB of code, a 16 MB heap and a 64 KB stack in DDR. Heap
+and stack take no space in the ELF. What differs per workload is only what upstream's own
+per-benchmark build files set: the sources, their include directories and the benchmark's
+configuration defines (e.g. `USE_FP32` for the `-sp` workloads).
+
+`core` and `cjpeg-rose7-preset` were ported first and have run on Aquila, built by the
+per-workload Makefiles of commit `7bbdd5f`; the shared flags and linker script change their ELFs,
+so rebuild that commit to reproduce those binaries. The other seven were added later. They build,
+and all nine run their first 40 million instructions in an instruction-set simulator without a
+fault. None of the seven has run to completion yet, and none has run on the board.
+
+**Toolchain.** A `riscv32-unknown-elf` GCC with soft-float (`ilp32`) libraries. The Makefile asks
+the compiler for its `rv32im/ilp32` libgcc and newlib, so a multilib toolchain and one built for
+`rv32im` alone both work; it stops with an error if `$(RISCV)` holds neither. Developed with
+GCC 15.1.0.
+
+**Reproducibility.** An ELF is fully determined by the commit and the compiler version: the same
+two give a byte-identical ELF wherever the repository is checked out. Record the compiler
+(`readelf -p .comment <elf>`) with any result.
+
+## Run
+
+Load `build/<workload>/<workload>.elf` with Aquila's UART boot loader; results are printed on the
+UART. Reprogram the FPGA before each workload: running a second one after the first has finished,
+without reprogramming, fails.
 
 ## Changes from upstream
 
-* Replaced original Makefile-based build flow with a custom one targeting Aquila SoC
+* Replaced upstream's build system with one Makefile and one linker script for all workloads
+  (upstream's `.mak` files are removed; the per-workload sources and defines follow them)
 * Added bare-metal board support using custom elibc from Aquila belonging to [eisl-nctu](https://github.com/eisl-nctu)
 * Adapted adaptation layer (mith/al/src/th_al.c) for UART output and timing on Aquila
 * Configured adaptation layer macros (`mith/al/include/th_cfg.h`) for bare-metal single-thread operation
-* Removed original .mak build files (not used in bare-metal flow)
+* `al_stub.c` stubs out file I/O (there is no filesystem); `al_compat.c` supplies `fclose`, which
+  `zip_darkmark.c` calls directly instead of `th_fclose`
+* Building with GCC 14+ without touching the benchmark sources, using flags shared by all
+  workloads: `-std=gnu17` (`linpack.c` uses K&R declarations, which C23 reads as "no arguments");
+  `-Wno-error=implicit-function-declaration` (`ezxml.c` and `zip_darkmark.c` call undeclared
+  functions, which GCC 14 made an error); newlib's libm after elibc (the single-precision
+  workloads need `sinf`/`cosf`/`sqrtf`/`expf`, which fdlibm, double only, lacks)
 * Benchmark source code (benchmarks/, workloads/, mith/src/, mith/include/) remains unmodified — verify with md5sum -c coremarkpro.md5
 
 # About

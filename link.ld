@@ -8,7 +8,12 @@
 // -----------------------------------------------------------------------------
 //  Revision information:
 //
-//  None.
+//  Dec/2026: link.ld, one linker script for all nine CoreMark-PRO workloads
+//  (run rule 3: every workload linked with the same flags). It replaces
+//  link-core.ld and link-cjpeg-rose7-preset.ld, which differed only in sizes.
+//  Sized for the largest workload rather than per workload: 1 MB of code,
+//  a 16 MB heap and a 64 KB stack, all in DDR. The heap and stack are NOBITS,
+//  so they cost nothing in the ELF the UART boot loader has to transfer.
 // -----------------------------------------------------------------------------
 //  Description:
 //  This is the linker script of the CoreMark benchmark for DDRx memory.
@@ -56,13 +61,13 @@
 // =============================================================================
 */
 
-__stack_size = 0x2000;
-__heap_size  = 0x2000;
+__stack_size = 0x10000;
+__heap_size  = 0x1000000;
 
 MEMORY
 {
-    code_ram   (rx!rw) : ORIGIN = 0x80001000, LENGTH = 0x24000 /*24*/
-    data_ram   (rw!x)  : ORIGIN = 0x80025000, LENGTH = 0x10000 /*10*/
+    code_ram   (rx!rw) : ORIGIN = 0x80001000, LENGTH = 0x00100000 /*  1 MB */
+    data_ram   (rw!x)  : ORIGIN = 0x80101000, LENGTH = 0x02000000 /* 32 MB */
 }
 
 ENTRY(crt0)
